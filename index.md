@@ -11,3 +11,4 @@ OpenWrt 24.10.x and older are not supported by this feed. Use GitHub Releases ar
 ## Available OpenWrt versions
 
 - [25.12.6](https://slava-shchipunov.github.io/awg-openwrt/25.12.6/)
+- [25.12.7](https://slava-shchipunov.github.io/awg-openwrt/25.12.7/)
