@@ -1,0 +1,65 @@
+name: Auto-build feed for new OpenWrt releases
+
+# Once a day: if OpenWrt's current stable release has no feed yet for the
+# targets in the repository variables FEED_TARGETS / FEED_SUBTARGETS
+# (comma-separated, e.g. mediatek / filogic), start "Build OpenWrt Feed" for it.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start a build for any missing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGETS: ${{ vars.FEED_TARGETS }}
+          SUBTARGETS: ${{ vars.FEED_SUBTARGETS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TARGETS" ] || [ -z "$SUBTARGETS" ]; then
+            echo "Set the repository variables FEED_TARGETS and FEED_SUBTARGETS first."
+            exit 1
+          fi
+          V=$(curl -fsSL https://downloads.openwrt.org/.versions.json | jq -r '.stable_version // empty')
+          if ! printf '%s\n' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Could not read OpenWrt's stable version (got '$V')."
+            exit 1
+          fi
+          if [ "${V%%.*}" -lt 25 ]; then
+            echo "Stable $V is older than 25.x (no apk feed) - nothing to do."
+            exit 0
+          fi
+          missing=""
+          for t in ${TARGETS//,/ }; do
+            for s in ${SUBTARGETS//,/ }; do
+              # skip target/subtarget pairs that don't exist in this release
+              curl -fsS -o /dev/null "https://downloads.openwrt.org/releases/$V/targets/$t/$s/" 2>/dev/null || continue
+              if gh api "repos/$REPO/contents/$V/$t/$s/packages.adb?ref=gh-pages" --silent 2>/dev/null; then
+                echo "$V $t/$s: already in the feed"
+              else
+                echo "$V $t/$s: missing"
+                missing="$missing $t/$s"
+              fi
+            done
+          done
+          if [ -z "$missing" ]; then
+            echo "Nothing to build."
+            exit 0
+          fi
+          running=$(gh run list -R "$REPO" --workflow build-feed.yml --json status \
+                    --jq '[.[] | select(.status != "completed")] | length')
+          if [ "$running" != 0 ]; then
+            echo "A feed build is already running - checking again tomorrow."
+            exit 0
+          fi
+          echo "Starting Build OpenWrt Feed for $V ($TARGETS / $SUBTARGETS)"
+          gh workflow run build-feed.yml -R "$REPO" \
+            -f version="$V" -f targets="$TARGETS" -f subtargets="$SUBTARGETS"
